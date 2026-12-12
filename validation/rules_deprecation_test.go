@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/getkin/kin-openapi/openapi3"
 )
 
 func TestAuditDeprecationGuidance(t *testing.T) {
@@ -76,6 +78,7 @@ components:
   schemas:
     Example:
       type: object
+      not: {properties: {excluded: {type: string, deprecated: true}}}
       properties:
         active: {type: string}
         oldId: {$ref: "#/components/schemas/Id", deprecated: true}
@@ -84,6 +87,8 @@ components:
         obsolete: {type: string, deprecated: true, description: "No replacement."}
         name: {type: string, deprecated: true, description: "Deprecated in favor of displayName."}
         edgeAnimation: {type: string, deprecated: true, description: "The animation to use for the edge."}
+        status: {type: string, deprecated: true, description: "Status superseded by a content edit."}
+        route: {type: string, deprecated: true, description: "Use GET /api/schedules instead."}
         entries:
           type: array
           items:
@@ -99,13 +104,33 @@ components:
     get:
       operationId: getNew
       deprecated: true
-      description: Returns the entries users prefer most.
+      description: Returns an alias of the current user.
       responses:
         "200": {description: ok}
+  /external:
+    $ref: "./operations.yml#/collection"
 `)
 
 	const older = "schemas/constructs/v1beta2/example/"
 	const latest = "schemas/constructs/v1beta3/example/"
+	for file, contents := range map[string]string{
+		"operations.yml": `collection:
+  get:
+    operationId: listExamples
+    responses:
+      "200":
+        description: ok
+        content:
+          application/json:
+            schema: {type: object, properties: {inline: {type: string, deprecated: true}}}
+`,
+		"types.yaml":            "components: {schemas: {Row: {properties: {field: {deprecated: true}}}}}",
+		"example_template.yaml": "properties: {sample: {deprecated: true}}",
+	} {
+		if err := os.WriteFile(filepath.Join(root, latest, file), []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	want := []string{
 		older + "api.yml GET /old",
 		older + "api.yml GET /old.responses.200.content.application/json.diagnosticId",
@@ -114,9 +139,12 @@ components:
 		older + "api.yml components.responses.Error.content.application/json.message",
 		older + "api.yml Example.oldId",
 		older + "api.yml Example.edgeAnimation",
+		older + "api.yml Example.status",
 		older + "api.yml Example.entries.items.legacy",
 		older + "example.yaml example.yaml.legacy",
 		latest + "api.yml GET /new",
+		latest + "operations.yml GET /external.responses.200.content.application/json.inline",
+		latest + "types.yaml Row.field",
 		latest + "example.yaml example.yaml.legacy",
 	}
 	slices.Sort(want)
@@ -146,5 +174,36 @@ components:
 				t.Errorf("Rule 50 findings:\n%v\nwant:\n%v", got, want)
 			}
 		})
+	}
+}
+
+func TestRule50MigrationCue(t *testing.T) {
+	for _, description := range []string{
+		"Deprecated snake_case alias of `pageSize`.",
+		"Use `GET /api/schedules` instead.",
+		"Deprecated duplicate of id kept for legacy consumers.",
+	} {
+		if !migrationCue.MatchString(description) {
+			t.Errorf("missing guidance in %q", description)
+		}
+	}
+	for _, description := range []string{"An alias of the original", "A duplicate of the message", "Reply replaced by a later edit"} {
+		if migrationCue.MatchString(description) {
+			t.Errorf("unexpected guidance in %q", description)
+		}
+	}
+}
+
+func TestRule50TemplateEntity(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tenant_email_template")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tenant_email_template.yaml"), []byte("properties: {textBody: {deprecated: true}}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := checkRule50("api.yml", &openapi3.T{}, AuditOptions{RootDir: dir})
+	if len(got) != 1 || !strings.Contains(got[0].Message, "textBody") {
+		t.Fatalf("expected a deprecated template entity property, got %v", got)
 	}
 }
