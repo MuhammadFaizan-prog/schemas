@@ -41,6 +41,13 @@ post:
       description: Patterns deleted
 ```
 
+### Deprecation guidance
+
+For an operation or property marked `deprecated: true`, tell consumers what to do in its
+`description`. For example, write “Use getUser instead”, “Renamed to displayName” or
+“Removed in v2”. If there is no substitute, say “No replacement”. Rule 50 looks for these
+migration cues and reports missing guidance as an advisory, or a failure in strict mode.
+
 ### Optional request bodies
 
 A request body is optional unless it declares `required: true` (the OpenAPI default is `false`).

@@ -353,6 +353,9 @@ func auditEntitySchemas(constructDir string, opts AuditOptions,
 		for _, v := range checkEntityPropertyConstraints(relPath, entity, opts) {
 			addViolation(result, v, baseline)
 		}
+		for _, v := range deprecatedProperties(relPath, name, entity.raw, opts) {
+			addViolation(result, v, baseline)
+		}
 	}
 }
 
@@ -465,6 +468,10 @@ func auditAPISpec(apiYmlPath, constructDir string, opts AuditOptions,
 
 	// Rules 15-16: cross-construct refs (raw YAML needed for $ref siblings).
 	for _, v := range checkRule15(relPath, rawDoc, doc, opts, false) {
+		addViolation(result, v, baseline)
+	}
+
+	for _, v := range checkRule50(relPath, rawDoc, doc, opts) {
 		addViolation(result, v, baseline)
 	}
 
