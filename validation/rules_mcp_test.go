@@ -840,12 +840,10 @@ func TestWalkBundledConstructDocs_ReportsLoadErrors(t *testing.T) {
 	}
 }
 
-// auditMcpOperations reports a spec it could not load as a blocking Rule 48
-// violation, so the unchecked operations cannot pass silently.
-func TestAuditMcpOperations_ReportsLoadErrors(t *testing.T) {
+func TestAuditBundledConstructs_ReportsLoadErrors(t *testing.T) {
 	root := mcpWalkFixture(t)
 	var result AuditResult
-	auditMcpOperations(AuditOptions{RootDir: root}, map[string]bool{}, &result, nil)
+	auditBundledConstructs(AuditOptions{RootDir: root}, map[string]bool{}, &result, nil)
 	if len(result.Blocking) != 1 {
 		t.Fatalf("blocking violations = %v, want exactly the load failure", result.Blocking)
 	}

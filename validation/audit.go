@@ -1,6 +1,7 @@
 package validation
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -207,15 +208,33 @@ func Audit(opts AuditOptions) AuditResult {
 		addViolation(&result, v, baseline)
 	}
 
-	// Rule 48: x-mcp operations, in every bundled version that loads. The
-	// walk above also visits malformed specs, but those are already reported
-	// as blocking Rule 12 findings and excluded here to avoid a duplicate.
-	auditMcpOperations(opts, baseline, &result, malformedAPIPaths)
+	auditBundledConstructs(opts, baseline, &result, malformedAPIPaths)
 
 	// Rule 22: validate helper files in models/.
 	auditHelperFiles(modelsDir, opts, baseline, &result)
 
 	return result
+}
+
+func auditBundledConstructs(opts AuditOptions, baseline map[string]bool, result *AuditResult,
+	malformedAlreadyReported map[string]struct{}) {
+	walkBundledConstructDocs(opts.RootDir, func(relPath string, doc *openapi3.T, loadErr error) {
+		if loadErr != nil {
+			if _, reported := malformedAlreadyReported[relPath]; reported {
+				return
+			}
+			addViolation(result, Violation{File: relPath,
+				Message:  fmt.Sprintf("the spec could not be loaded, so its x-mcp operations were not checked: %v", loadErr),
+				Severity: SeverityBlocking, RuleNumber: 48}, baseline)
+			return
+		}
+		for _, v := range checkRule48(relPath, doc, opts) {
+			addViolation(result, v, baseline)
+		}
+		for _, v := range checkRule50(relPath, doc, opts) {
+			addViolation(result, v, baseline)
+		}
+	})
 }
 
 // shouldValidateVersion returns true if the version directory participates in
@@ -287,28 +306,23 @@ func isDeprecatedDoc(doc *openapi3.T) bool {
 	return deprecated
 }
 
+func entitySchemaFiles(constructDir string) []string {
+	entries, _ := os.ReadDir(constructDir)
+	var paths []string
+	for _, e := range entries {
+		name := e.Name()
+		if !e.IsDir() && strings.HasSuffix(name, ".yaml") && !strings.Contains(name, "_template") {
+			paths = append(paths, filepath.Join(constructDir, name))
+		}
+	}
+	return paths
+}
+
 // auditEntitySchemas validates all *.yaml entity files in a construct directory.
 func auditEntitySchemas(constructDir string, opts AuditOptions,
 	baseline map[string]bool, result *AuditResult, deprecated bool) {
 
-	entries, err := os.ReadDir(constructDir)
-	if err != nil {
-		return
-	}
-	sort.Slice(entries, func(i, j int) bool {
-		return entries[i].Name() < entries[j].Name()
-	})
-
-	for _, e := range entries {
-		name := e.Name()
-		if !strings.HasSuffix(name, ".yaml") {
-			continue
-		}
-		if name == "api.yml" || strings.Contains(name, "_template") {
-			continue
-		}
-
-		entityPath := filepath.Join(constructDir, name)
+	for _, entityPath := range entitySchemaFiles(constructDir) {
 		entity, err := loadEntitySchema(entityPath)
 		if err != nil || entity == nil {
 			continue
@@ -351,9 +365,6 @@ func auditEntitySchemas(constructDir string, opts AuditOptions,
 
 		// Rules 37–41: property-constraint advisories.
 		for _, v := range checkEntityPropertyConstraints(relPath, entity, opts) {
-			addViolation(result, v, baseline)
-		}
-		for _, v := range deprecatedProperties(relPath, name, entity.raw, opts) {
 			addViolation(result, v, baseline)
 		}
 	}
@@ -468,10 +479,6 @@ func auditAPISpec(apiYmlPath, constructDir string, opts AuditOptions,
 
 	// Rules 15-16: cross-construct refs (raw YAML needed for $ref siblings).
 	for _, v := range checkRule15(relPath, rawDoc, doc, opts, false) {
-		addViolation(result, v, baseline)
-	}
-
-	for _, v := range checkRule50(relPath, rawDoc, doc, opts) {
 		addViolation(result, v, baseline)
 	}
 

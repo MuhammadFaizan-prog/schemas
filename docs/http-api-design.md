@@ -43,10 +43,16 @@ post:
 
 ### Deprecation guidance
 
-For an operation or property marked `deprecated: true`, tell consumers what to do in its
-`description`. For example, write “Use getUser instead”, “Renamed to displayName” or
-“Removed in v2”. If there is no substitute, say “No replacement”. Rule 50 looks for these
-migration cues and reports missing guidance as an advisory, or a failure in strict mode.
+For an operation or property marked `deprecated: true`, give consumers a migration path
+or removal timeline in its own `description`. Examples include “Use getUser instead”,
+“Deprecated in favor of displayName”, “Removed in v2” and “Will be removed on 2027-01-01”.
+If there is no substitute, say “No replacement”.
+
+Rule 50 checks every active bundled version, including entity properties and inline
+and reusable request and response schemas. Missing guidance produces an advisory
+or a failure in strict mode. For example, the four v1beta2 schedule operations under
+`/user/schedules` still trigger advisories because only the API overview explains the
+transition to organization schedules.
 
 ### Optional request bodies
 

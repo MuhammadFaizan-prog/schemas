@@ -176,28 +176,6 @@ func fileExists(path string) bool {
 	return err == nil && !info.IsDir()
 }
 
-// auditMcpOperations applies Rule 48 across every bundled construct api.yml.
-// malformedAlreadyReported contains paths for which Audit has already emitted
-// the blocking Rule 12 load failure; those paths are excluded to avoid a
-// duplicate, out-of-scope Rule 48 finding.
-func auditMcpOperations(opts AuditOptions, baseline map[string]bool, result *AuditResult,
-	malformedAlreadyReported map[string]struct{}) {
-	walkBundledConstructDocs(opts.RootDir, func(relPath string, doc *openapi3.T, loadErr error) {
-		if loadErr != nil {
-			if _, reported := malformedAlreadyReported[relPath]; reported {
-				return
-			}
-			addViolation(result, Violation{File: relPath,
-				Message:  fmt.Sprintf("the spec could not be loaded, so its x-mcp operations were not checked: %v", loadErr),
-				Severity: SeverityBlocking, RuleNumber: 48}, baseline)
-			return
-		}
-		for _, v := range checkRule48(relPath, doc, opts) {
-			addViolation(result, v, baseline)
-		}
-	})
-}
-
 func docHasMcpOperation(doc *openapi3.T) bool {
 	for _, item := range doc.Paths.Map() {
 		for _, method := range httpMethods {
