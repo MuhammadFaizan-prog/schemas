@@ -37,7 +37,9 @@ paths:
       summary: Get schedules
       operationId: getSchedules
       deprecated: true
-      description: Returns all schedules for the authenticated user.
+      description: >-
+        Returns all schedules for the authenticated user.
+        For organization schedules, use `GET /api/schedules` instead.
       parameters:
         - $ref: "#/components/parameters/page"
         - $ref: "#/components/parameters/pageSize"
@@ -61,7 +63,10 @@ paths:
       summary: Create or update schedule
       operationId: upsertSchedule
       deprecated: true
-      description: Creates or updates a schedule for the authenticated user.
+      description: >-
+        Creates or updates a schedule for the authenticated user.
+        For organization schedules, use `POST /api/schedules` instead to create a schedule
+        and `PUT /api/schedules/{scheduleId}` to update one.
       requestBody:
         required: true
         content:
@@ -90,7 +95,9 @@ paths:
       summary: Get schedule by ID
       operationId: getSchedule
       deprecated: true
-      description: Returns a specific schedule by its ID.
+      description: >-
+        Returns a specific schedule by its ID.
+        For organization schedules, use `GET /api/schedules/{scheduleId}` instead.
       parameters:
         - $ref: "#/components/parameters/scheduleId"
       responses:
@@ -113,7 +120,9 @@ paths:
       summary: Delete schedule
       operationId: deleteSchedule
       deprecated: true
-      description: Deletes a schedule by its ID.
+      description: >-
+        Deletes a schedule by its ID.
+        For organization schedules, use `DELETE /api/schedules/{scheduleId}` instead.
       parameters:
         - $ref: "#/components/parameters/scheduleId"
       responses:

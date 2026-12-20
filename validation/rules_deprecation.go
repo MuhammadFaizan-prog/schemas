@@ -11,18 +11,18 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 )
 
-// Rule 50 checks for a migration cue, not whether a named replacement exists.
+// Rule 54 checks for a migration cue, not whether a named replacement exists.
 var migrationCue = regexp.MustCompile(`(?i)\b(?:no replacement\b|` +
 	`(?:use|prefer)\s+(?:\S+|\x60?(?:get|post|put|patch|delete|head|options|trace)\s+/\S+)\s+instead\b|` +
 	`(?:migrate to|switch to|replace with|renamed to|in favou?r of|(?:removed|removal) (?:in|on)|` +
 	`deprecated[.:,]?\s+(?:(?:snake_case )?alias of|duplicate of|replaced by|superseded by))\s+[^[:space:].,;:]+)`)
 
 func deprecationFinding(filePath, target string, opts AuditOptions) Violation {
-	return Violation{File: filePath, RuleNumber: 50, Severity: classifyDesignIssue(opts),
+	return Violation{File: filePath, RuleNumber: 54, Severity: classifyDesignIssue(opts),
 		Message: fmt.Sprintf("%s is deprecated. Describe the replacement, migration path, or removal timeline, or state that there is no replacement.", target)}
 }
 
-func checkRule50(filePath string, doc *openapi3.T, opts AuditOptions) []Violation {
+func checkRule54(filePath string, doc *openapi3.T, opts AuditOptions) []Violation {
 	var out []Violation
 	apiPath := filepath.Join(opts.RootDir, filePath)
 	dir := filepath.Dir(apiPath)

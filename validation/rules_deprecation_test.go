@@ -160,7 +160,7 @@ components:
 			result := Audit(AuditOptions{RootDir: root, Warn: true, Strict: tc.strict})
 			var got []string
 			for _, v := range append(result.Blocking, result.Advisory...) {
-				if v.RuleNumber != 50 {
+				if v.RuleNumber != 54 {
 					continue
 				}
 				if v.Severity != tc.severity {
@@ -171,13 +171,13 @@ components:
 			}
 			slices.Sort(got)
 			if !slices.Equal(got, want) {
-				t.Errorf("Rule 50 findings:\n%v\nwant:\n%v", got, want)
+				t.Errorf("Rule 54 findings:\n%v\nwant:\n%v", got, want)
 			}
 		})
 	}
 }
 
-func TestRule50MigrationCue(t *testing.T) {
+func TestRule54MigrationCue(t *testing.T) {
 	for _, description := range []string{
 		"Deprecated snake_case alias of `pageSize`.",
 		"Use `GET /api/schedules` instead.",
@@ -194,7 +194,7 @@ func TestRule50MigrationCue(t *testing.T) {
 	}
 }
 
-func TestRule50TemplateEntity(t *testing.T) {
+func TestRule54TemplateEntity(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "tenant_email_template")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -202,7 +202,7 @@ func TestRule50TemplateEntity(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "tenant_email_template.yaml"), []byte("properties: {textBody: {deprecated: true}}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got := checkRule50("api.yml", &openapi3.T{}, AuditOptions{RootDir: dir})
+	got := checkRule54("api.yml", &openapi3.T{}, AuditOptions{RootDir: dir})
 	if len(got) != 1 || !strings.Contains(got[0].Message, "textBody") {
 		t.Fatalf("expected a deprecated template entity property, got %v", got)
 	}
