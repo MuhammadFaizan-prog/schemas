@@ -46,6 +46,8 @@ post:
 For an operation or property marked `deprecated: true`, give consumers a migration path
 or removal timeline in its own `description`. Examples include “Use getUser instead”,
 “Deprecated in favor of displayName”, “Removed in v2” and “Will be removed on 2027-01-01”.
+Name a concrete version or date when describing removal. A phrase such as
+"removed on logout" describes runtime behavior and leaves the timeline unclear.
 If there is no substitute, say “No replacement”.
 
 Rule 54 checks every active bundled version, including entity properties and inline
