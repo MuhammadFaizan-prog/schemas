@@ -108,13 +108,24 @@ components:
       responses:
         "200": {description: ok}
   /external:
-    $ref: "./operations.yml#/collection"
+    $ref: "./operations.yml#/paths/~1external"
+  /whole:
+    $ref: "./nested/item.yml"
+components:
+  schemas:
+    Row: {$ref: "./types.yml#/components/schemas/Row"}
+    RowAlias: {$ref: "./types.yml#/components/schemas/Row"}
 `)
 
 	const older = "schemas/constructs/v1beta2/example/"
 	const latest = "schemas/constructs/v1beta3/example/"
 	for file, contents := range map[string]string{
-		"operations.yml": `collection:
+		"operations.yml": `paths:
+ /external:
+  parameters:
+    - name: filter
+      in: query
+      schema: {type: object, properties: {oldFilter: {type: string, deprecated: true}}}
   get:
     operationId: listExamples
     responses:
@@ -124,9 +135,33 @@ components:
           application/json:
             schema: {type: object, properties: {inline: {type: string, deprecated: true}}}
 `,
-		"types.yaml":            "components: {schemas: {Row: {properties: {field: {deprecated: true}}}}}",
+		"nested/item.yml": `get:
+  operationId: getWhole
+  deprecated: true
+  description: The cached value is removed on logout.
+  responses:
+    "200": {$ref: "../response.yml"}
+`,
+		"response.yml": `description: ok
+content:
+  application/json:
+    schema: {type: object, properties: {whole: {type: string, deprecated: true}}}
+`,
+		"types.yml": "components: {schemas: {Row: {type: object, properties: {field: {type: string, deprecated: true}}}}}",
+		"types.yaml": `$defs:
+  Bar:
+    properties: {legacy: {deprecated: true}}
+definitions:
+  Foo:
+    properties: {old: {deprecated: true}}
+    not: {properties: {excluded: {deprecated: true}}}
+    example: {properties: {sample: {deprecated: true}}}
+`,
 		"example_template.yaml": "properties: {sample: {deprecated: true}}",
 	} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, latest, file)), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(root, latest, file), []byte(contents), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -144,7 +179,12 @@ components:
 		older + "example.yaml example.yaml.legacy",
 		latest + "api.yml GET /new",
 		latest + "operations.yml GET /external.responses.200.content.application/json.inline",
-		latest + "types.yaml Row.field",
+		latest + "operations.yml /external.parameters[0].oldFilter",
+		latest + "nested/item.yml GET /whole",
+		latest + "response.yml GET /whole.responses.200.content.application/json.whole",
+		latest + "types.yml Row.field",
+		latest + "types.yaml types.yaml.$defs.Bar.legacy",
+		latest + "types.yaml types.yaml.definitions.Foo.old",
 		latest + "example.yaml example.yaml.legacy",
 	}
 	slices.Sort(want)
@@ -180,6 +220,11 @@ components:
 func TestRule54MigrationCue(t *testing.T) {
 	for _, description := range []string{
 		"Deprecated snake_case alias of `pageSize`.",
+		"Deprecated. Use getUser.",
+		"Prefer displayName.",
+		"Will be removed\non\n2027-01-01.",
+		"Removal in v2.",
+		"For diagnostics, use TRACE /api/status instead.",
 		"Use `GET /api/schedules` instead.",
 		"Deprecated duplicate of id kept for legacy consumers.",
 	} {
@@ -187,7 +232,8 @@ func TestRule54MigrationCue(t *testing.T) {
 			t.Errorf("missing guidance in %q", description)
 		}
 	}
-	for _, description := range []string{"An alias of the original", "A duplicate of the message", "Reply replaced by a later edit"} {
+	for _, description := range []string{"An alias of the original", "A duplicate of the message", "Reply replaced by a later edit",
+		"The cached value is removed on logout.", "Use for display only.", "The value to use for this account."} {
 		if migrationCue.MatchString(description) {
 			t.Errorf("unexpected guidance in %q", description)
 		}

@@ -3,7 +3,10 @@ package validation
 import (
 	"fmt"
 	"maps"
+	"net/url"
+	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -12,135 +15,189 @@ import (
 )
 
 // Rule 54 checks for a migration cue, not whether a named replacement exists.
-var migrationCue = regexp.MustCompile(`(?i)\b(?:no replacement\b|` +
-	`(?:use|prefer)\s+(?:\S+|\x60?(?:get|post|put|patch|delete|head|options|trace)\s+/\S+)\s+instead\b|` +
-	`(?:migrate to|switch to|replace with|renamed to|in favou?r of|(?:removed|removal) (?:in|on)|` +
-	`deprecated[.:,]?\s+(?:(?:snake_case )?alias of|duplicate of|replaced by|superseded by))\s+[^[:space:].,;:]+)`)
+var replacementTarget = `(?:\x60?(?:` + strings.Join(httpMethods, "|") + `)\s+/\S+|\x60?[\w/][\w./{}-]*\x60?)`
+var migrationCue = regexp.MustCompile(`(?im)(?:^|[.!?:;]|\bdeprecated\s+)\s*(?:use|prefer)\s+` + replacementTarget + `(?:[.!;]?\s*$|[.!;]\s)|` +
+	`\b(?:no replacement\b|(?:use|prefer)\s+` + replacementTarget + `\s+instead\b|` +
+	`(?:removed|removal)\s+(?:in|on)\s+(?:version\s+)?(?:v\d+(?:alpha\d+|beta\d+)?|\d+(?:\.\d+)+|\d{4}(?:-\d\d-\d\d)?)\b|` +
+	`(?:migrate\s+to|switch\s+to|replace\s+with|renamed\s+to|in\s+favou?r\s+of|` +
+	`deprecated[.:,]?\s+(?:(?:snake_case\s+)?alias\s+of|duplicate\s+of|replaced\s+by|superseded\s+by))\s+[^[:space:].,;:]+)`)
 
 func deprecationFinding(filePath, target string, opts AuditOptions) Violation {
 	return Violation{File: filePath, RuleNumber: 54, Severity: classifyDesignIssue(opts),
 		Message: fmt.Sprintf("%s is deprecated. Describe the replacement, migration path, or removal timeline, or state that there is no replacement.", target)}
 }
 
+type deprecationAudit struct {
+	opts AuditOptions
+	root *os.Root
+	dir  string
+	docs map[string]map[string]any
+	seen map[reflect.Value]bool
+	out  []Violation
+}
+
+func (a *deprecationAudit) load(name string) map[string]any {
+	if doc, ok := a.docs[name]; ok {
+		return doc
+	}
+	data, err := a.root.ReadFile(name)
+	if err != nil {
+		return nil
+	}
+	raw, _ := decodeYAMLValue(data)
+	doc, _ := raw.(map[string]any)
+	a.docs[name] = doc
+	return doc
+}
+
+func (a *deprecationAudit) resolve(file, ref string) (string, map[string]any, string) {
+	u, err := url.Parse(ref)
+	if err != nil || u.Scheme != "" || u.Host != "" || strings.HasPrefix(u.Path, "/") || strings.Contains(u.Path, "\\") {
+		return "", nil, ""
+	}
+	if u.Path != "" {
+		file = filepath.Join(filepath.Dir(file), filepath.FromSlash(u.Path))
+	}
+	target, _ := referenceFragmentTarget(a.load(file), u.Fragment)
+	resolved, _ := target.(map[string]any)
+	return file, resolved, u.Fragment
+}
+
+func (a *deprecationAudit) first(obj map[string]any) bool {
+	key := reflect.ValueOf(obj)
+	if obj == nil || a.seen[key] {
+		return false
+	}
+	a.seen[key] = true
+	return true
+}
+
+func (a *deprecationAudit) report(file, target string, obj map[string]any) {
+	description, _ := obj["description"].(string)
+	if obj["deprecated"] == true && !migrationCue.MatchString(description) {
+		path := relativeToRoot(filepath.Join(a.dir, file), a.opts.RootDir)
+		a.out = append(a.out, deprecationFinding(path, target, a.opts))
+	}
+}
+
 func checkRule54(filePath string, doc *openapi3.T, opts AuditOptions) []Violation {
-	var out []Violation
-	apiPath := filepath.Join(opts.RootDir, filePath)
-	dir := filepath.Dir(apiPath)
-	visit := func(file string) func(string, map[string]any) {
-		return func(scope string, schema map[string]any) {
-			out = append(out, deprecatedProperties(file, scope, schema, opts)...)
-		}
+	dir := filepath.Dir(filepath.Join(opts.RootDir, filePath))
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil
 	}
-	checkComponents := func(file string, raw map[string]any) {
-		components, _ := getNestedMap(raw, "components")
-		schemas, _ := getNestedMap(components, "schemas")
-		for name, def := range schemas {
-			schema, _ := def.(map[string]any)
-			visit(file)(name, schema)
-		}
-		walkContentSchemas("components", components, visit(file))
-	}
-	// A construct like tenant_email_template has its own schema even
-	// though its filename also matches the example template suffix.
+	defer root.Close()
+	a := deprecationAudit{opts: opts, root: root, dir: dir, docs: make(map[string]map[string]any), seen: make(map[reflect.Value]bool)}
 	files := entitySchemaFiles(dir)
 	if strings.Contains(filepath.Base(dir), "_template") {
 		files = append(files, filepath.Join(dir, filepath.Base(dir)+".yaml"))
 	}
-	for _, path := range files {
-		entity, err := loadYAMLDoc(path)
-		if err != nil {
-			continue
+	api := filepath.Base(filePath)
+	for _, path := range append(files, filepath.Join(dir, api)) {
+		file := filepath.Base(path)
+		raw := a.load(file)
+		if file != api {
+			a.schema(file, file, raw)
 		}
-		file := relativeToRoot(path, opts.RootDir)
-		visit(file)(filepath.Base(path), entity)
-		checkComponents(file, entity)
+		components, _ := getNestedMap(raw, "components")
+		schemas, _ := getNestedMap(components, "schemas")
+		for name, def := range schemas {
+			schema, _ := def.(map[string]any)
+			a.schema(file, name, schema)
+		}
+		a.content(file, "components", components)
 	}
-	raw, _ := loadAPISpecRaw(apiPath)
-	checkComponents(filePath, raw)
 	if doc == nil || doc.Paths == nil {
-		return out
+		return a.out
 	}
-	checked := make(map[string]bool)
-	paths := doc.Paths.Map()
-	for _, path := range slices.Sorted(maps.Keys(paths)) {
-		item := paths[path]
-		if item == nil {
-			continue
-		}
-		rawItem, _ := getNestedMap(raw, "paths", path)
-		source := filePath
-		// Bundled path items may live in a sibling operations file. Read
-		// that local declaration once, preserving annotations beside $ref.
-		if ref, ok := rawItem["$ref"].(string); ok {
-			name, pointer, found := strings.Cut(ref, "#/")
-			name = strings.TrimPrefix(name, "./")
-			if found && filepath.IsLocal(name) && filepath.Base(name) == name {
-				key := name + "#/" + pointer
-				if checked[key] {
-					continue
+	raw := a.load(api)
+	for _, path := range slices.Sorted(maps.Keys(doc.Paths.Map())) {
+		item, _ := getNestedMap(raw, "paths", path)
+		file := api
+		for a.first(item) {
+			if ref, ok := item["$ref"].(string); ok {
+				file, item, _ = a.resolve(file, ref)
+				continue
+			}
+			a.children(file, path, item)
+			for _, method := range httpMethods {
+				if op, ok := item[method].(map[string]any); ok {
+					target := strings.ToUpper(method) + " " + path
+					a.report(file, target, op)
+					a.content(file, target, op)
 				}
-				checked[key] = true
-				file := filepath.Join(dir, name)
-				operations, _ := loadYAMLDoc(file)
-				rawItem, _ = getNestedMap(operations, strings.Split(pointer, "/")...)
-				source = relativeToRoot(file, opts.RootDir)
 			}
-		}
-		walkContentSchemas(path, rawItem, visit(source))
-		for method, op := range item.Operations() {
-			target := method + " " + path
-			if op.Deprecated && !migrationCue.MatchString(op.Description) {
-				out = append(out, deprecationFinding(source, target, opts))
-			}
-			walkContentSchemas(target, rawItem[strings.ToLower(method)], visit(source))
+			break
 		}
 	}
-	return out
+	return a.out
 }
 
-func walkContentSchemas(scope string, node any, visit func(string, map[string]any)) {
+func (a *deprecationAudit) content(file, scope string, node any) {
 	obj, _ := node.(map[string]any)
+	if !a.first(obj) {
+		return
+	}
+	if ref, ok := obj["$ref"].(string); ok {
+		source, target, _ := a.resolve(file, ref)
+		a.content(source, scope, target)
+	}
+	a.children(file, scope, obj)
+}
+
+func (a *deprecationAudit) children(file, scope string, obj map[string]any) {
 	if schema, ok := obj["schema"].(map[string]any); ok {
-		visit(scope, schema)
+		a.schema(file, scope, schema)
 	}
 	if body, ok := obj["requestBody"]; ok {
-		walkContentSchemas(scope+".requestBody", body, visit)
+		a.content(file, scope+".requestBody", body)
 	}
 	for _, key := range []string{"requestBodies", "responses", "content", "parameters", "headers", "encoding"} {
 		switch children := obj[key].(type) {
 		case map[string]any:
 			for name, child := range children {
-				walkContentSchemas(scope+"."+key+"."+name, child, visit)
+				a.content(file, scope+"."+key+"."+name, child)
 			}
 		case map[any]any:
 			for name, child := range children {
-				walkContentSchemas(fmt.Sprintf("%s.%s.%v", scope, key, name), child, visit)
+				a.content(file, fmt.Sprintf("%s.%s.%v", scope, key, name), child)
 			}
 		case []any:
 			for i, child := range children {
-				walkContentSchemas(fmt.Sprintf("%s.%s[%d]", scope, key, i), child, visit)
+				a.content(file, fmt.Sprintf("%s.%s[%d]", scope, key, i), child)
 			}
 		}
 	}
 }
 
-// Read the declarations directly because resolving a $ref drops its siblings,
-// including deprecated and description. Do not follow references into other schemas.
-func deprecatedProperties(filePath, scope string, schema map[string]any, opts AuditOptions) []Violation {
-	var out []Violation
-	props, _ := schema["properties"].(map[string]any)
-	for name, def := range props {
-		prop, _ := def.(map[string]any)
-		target := scope + "." + name
-		description, _ := prop["description"].(string)
-		if prop["deprecated"] == true && !migrationCue.MatchString(description) {
-			out = append(out, deprecationFinding(filePath, target, opts))
+func (a *deprecationAudit) schema(file, scope string, schema map[string]any) {
+	if !a.first(schema) {
+		return
+	}
+	for _, key := range []string{"properties", "$defs", "definitions"} {
+		defs, _ := schema[key].(map[string]any)
+		for name, def := range defs {
+			child, _ := def.(map[string]any)
+			target := scope + "." + name
+			if key == "properties" {
+				a.report(file, target, child)
+			} else {
+				target = scope + "." + key + "." + name
+			}
+			a.schema(file, target, child)
 		}
-		out = append(out, deprecatedProperties(filePath, target, prop, opts)...)
+	}
+	if ref, ok := schema["$ref"].(string); ok {
+		source, target, fragment := a.resolve(file, ref)
+		name := filepath.Base(source)
+		if fragment != "" {
+			name = unescapeJSONPointer(filepath.Base(fragment))
+		}
+		a.schema(source, name, target)
 	}
 	for _, key := range []string{"items", "additionalProperties"} {
 		if child, ok := schema[key].(map[string]any); ok {
-			out = append(out, deprecatedProperties(filePath, scope+"."+key, child, opts)...)
+			a.schema(file, scope+"."+key, child)
 		}
 	}
 	for _, key := range []string{"allOf", "anyOf", "oneOf"} {
@@ -148,8 +205,7 @@ func deprecatedProperties(filePath, scope string, schema map[string]any, opts Au
 		for i, part := range parts {
 			child, _ := part.(map[string]any)
 			target := fmt.Sprintf("%s.%s[%d]", scope, key, i)
-			out = append(out, deprecatedProperties(filePath, target, child, opts)...)
+			a.schema(file, target, child)
 		}
 	}
-	return out
 }

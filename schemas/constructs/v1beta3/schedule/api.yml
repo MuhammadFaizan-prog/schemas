@@ -1109,7 +1109,8 @@ components:
           type: boolean
           deprecated: true
           description: |
-            Deprecated and ignored: it grants nothing and withholds nothing.
+            Deprecated and ignored. No replacement field is needed.
+            It grants nothing and withholds nothing.
             Still accepted so existing clients are not refused, and slated
             for removal in a later API version. Whether Reddit is read is
             decided by the Read Reddit permission key (scope `platforms:read`)
