@@ -98,7 +98,7 @@ func checkRule54(filePath string, doc *openapi3.T, opts AuditOptions) []Violatio
 	if err != nil {
 		return nil
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	a := deprecationAudit{opts: opts, root: root, dir: dir, docs: make(map[string]map[string]any), seen: make(map[reflect.Value]bool)}
 	files := entitySchemaFiles(dir)
 	if strings.Contains(filepath.Base(dir), "_template") {
