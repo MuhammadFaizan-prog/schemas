@@ -33,7 +33,9 @@ func TestAuditDeprecationGuidance(t *testing.T) {
     get:
       operationId: getOld
       deprecated: true
-      description: Returns the settings to use for this account.
+      description: |
+        Use for
+        display only.
       responses:
         200:
           description: ok
@@ -70,12 +72,14 @@ components:
         application/json:
           schema: {type: object, properties: {update: {type: string, deprecated: true}}}
   responses:
+    Alias: {$ref: "#/components/responses/Error"}
     Error:
       description: error
       content:
         application/json:
           schema: {type: object, properties: {message: {type: string, deprecated: true}}}
   schemas:
+    Alias: {$ref: "#/components/schemas/Example/properties/entries/items"}
     Example:
       type: object
       not: {properties: {excluded: {type: string, deprecated: true}}}
@@ -94,7 +98,12 @@ components:
           items:
             type: object
             properties:
-              legacy: {type: string, deprecated: true}
+              legacy:
+                type: string
+                deprecated: true
+                description: |
+                  Use for
+                  display only.
     Id: {type: string}
 `
 	write("v1beta1", true, old)
@@ -108,6 +117,8 @@ components:
       responses:
         "200": {description: ok}
   /external:
+    $ref: "./operations.yml#/paths/~1external"
+  /alias:
     $ref: "./operations.yml#/paths/~1external"
   /whole:
     $ref: "./nested/item.yml"
@@ -181,7 +192,7 @@ definitions:
 		latest + "operations.yml GET /external.responses.200.content.application/json.inline",
 		latest + "operations.yml /external.parameters[0].oldFilter",
 		latest + "nested/item.yml GET /whole",
-		latest + "response.yml GET /whole.responses.200.content.application/json.whole",
+		latest + "response.yml response.yml.content.application/json.whole",
 		latest + "types.yml Row.field",
 		latest + "types.yaml types.yaml.$defs.Bar.legacy",
 		latest + "types.yaml types.yaml.definitions.Foo.old",
@@ -221,6 +232,7 @@ func TestRule54MigrationCue(t *testing.T) {
 	for _, description := range []string{
 		"Deprecated snake_case alias of `pageSize`.",
 		"Deprecated. Use getUser.",
+		"Deprecated. Use\ngetUser.",
 		"Prefer displayName.",
 		"Will be removed\non\n2027-01-01.",
 		"Removal in v2.",
@@ -228,13 +240,14 @@ func TestRule54MigrationCue(t *testing.T) {
 		"Use `GET /api/schedules` instead.",
 		"Deprecated duplicate of id kept for legacy consumers.",
 	} {
-		if !migrationCue.MatchString(description) {
+		if !hasMigrationCue(description) {
 			t.Errorf("missing guidance in %q", description)
 		}
 	}
 	for _, description := range []string{"An alias of the original", "A duplicate of the message", "Reply replaced by a later edit",
-		"The cached value is removed on logout.", "Use for display only.", "The value to use for this account."} {
-		if migrationCue.MatchString(description) {
+		"The cached value is removed on logout.", "Use for display only.", "Use for\ndisplay only.",
+		"The value to use for this account."} {
+		if hasMigrationCue(description) {
 			t.Errorf("unexpected guidance in %q", description)
 		}
 	}

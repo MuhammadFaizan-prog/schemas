@@ -2,13 +2,11 @@ package validation
 
 import (
 	"fmt"
-	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -16,11 +14,15 @@ import (
 
 // Rule 54 checks for a migration cue, not whether a named replacement exists.
 var replacementTarget = `(?:\x60?(?:` + strings.Join(httpMethods, "|") + `)\s+/\S+|\x60?[\w/][\w./{}-]*\x60?)`
-var migrationCue = regexp.MustCompile(`(?im)(?:^|[.!?:;]|\bdeprecated\s+)\s*(?:use|prefer)\s+` + replacementTarget + `(?:[.!;]?\s*$|[.!;]\s)|` +
+var migrationCue = regexp.MustCompile(`(?i)(?:^|[.!?:;]|\bdeprecated\s+)\s*(?:use|prefer)\s+` + replacementTarget + `(?:[.!;]?\s*$|[.!;]\s)|` +
 	`\b(?:no replacement\b|(?:use|prefer)\s+` + replacementTarget + `\s+instead\b|` +
 	`(?:removed|removal)\s+(?:in|on)\s+(?:version\s+)?(?:v\d+(?:alpha\d+|beta\d+)?|\d+(?:\.\d+)+|\d{4}(?:-\d\d-\d\d)?)\b|` +
 	`(?:migrate\s+to|switch\s+to|replace\s+with|renamed\s+to|in\s+favou?r\s+of|` +
 	`deprecated[.:,]?\s+(?:(?:snake_case\s+)?alias\s+of|duplicate\s+of|replaced\s+by|superseded\s+by))\s+[^[:space:].,;:]+)`)
+
+func hasMigrationCue(description string) bool {
+	return migrationCue.MatchString(strings.Join(strings.Fields(description), " "))
+}
 
 func deprecationFinding(filePath, target string, opts AuditOptions) Violation {
 	return Violation{File: filePath, RuleNumber: 54, Severity: classifyDesignIssue(opts),
@@ -28,12 +30,13 @@ func deprecationFinding(filePath, target string, opts AuditOptions) Violation {
 }
 
 type deprecationAudit struct {
-	opts AuditOptions
-	root *os.Root
-	dir  string
-	docs map[string]map[string]any
-	seen map[reflect.Value]bool
-	out  []Violation
+	opts       AuditOptions
+	root       *os.Root
+	dir        string
+	docs       map[string]map[string]any
+	seen       map[reflect.Value]bool
+	references []func()
+	out        []Violation
 }
 
 func (a *deprecationAudit) load(name string) map[string]any {
@@ -60,7 +63,16 @@ func (a *deprecationAudit) resolve(file, ref string) (string, map[string]any, st
 	}
 	target, _ := referenceFragmentTarget(a.load(file), u.Fragment)
 	resolved, _ := target.(map[string]any)
-	return file, resolved, u.Fragment
+	scope := filepath.Base(file)
+	if u.Fragment != "" {
+		pointer := strings.TrimPrefix(u.Fragment, "/components/schemas/")
+		parts := strings.Split(strings.TrimPrefix(pointer, "/"), "/")
+		for i, part := range parts {
+			parts[i] = unescapeJSONPointer(part)
+		}
+		scope = strings.Join(parts, ".")
+	}
+	return file, resolved, scope
 }
 
 func (a *deprecationAudit) first(obj map[string]any) bool {
@@ -74,7 +86,7 @@ func (a *deprecationAudit) first(obj map[string]any) bool {
 
 func (a *deprecationAudit) report(file, target string, obj map[string]any) {
 	description, _ := obj["description"].(string)
-	if obj["deprecated"] == true && !migrationCue.MatchString(description) {
+	if obj["deprecated"] == true && !hasMigrationCue(description) {
 		path := relativeToRoot(filepath.Join(a.dir, file), a.opts.RootDir)
 		a.out = append(a.out, deprecationFinding(path, target, a.opts))
 	}
@@ -101,22 +113,33 @@ func checkRule54(filePath string, doc *openapi3.T, opts AuditOptions) []Violatio
 		}
 		components, _ := getNestedMap(raw, "components")
 		schemas, _ := getNestedMap(components, "schemas")
-		for name, def := range schemas {
-			schema, _ := def.(map[string]any)
+		for _, name := range sortedMapKeys(schemas) {
+			schema, _ := schemas[name].(map[string]any)
 			a.schema(file, name, schema)
 		}
 		a.content(file, "components", components)
 	}
-	if doc == nil || doc.Paths == nil {
-		return a.out
+	if doc != nil && doc.Paths != nil {
+		a.paths(api, doc)
 	}
+	for i := 0; i < len(a.references); i++ {
+		a.references[i]()
+	}
+	return a.out
+}
+
+func (a *deprecationAudit) paths(api string, doc *openapi3.T) {
 	raw := a.load(api)
-	for _, path := range slices.Sorted(maps.Keys(doc.Paths.Map())) {
+	for _, path := range sortedMapKeys(doc.Paths.Map()) {
 		item, _ := getNestedMap(raw, "paths", path)
 		file := api
 		for a.first(item) {
 			if ref, ok := item["$ref"].(string); ok {
-				file, item, _ = a.resolve(file, ref)
+				var scope string
+				file, item, scope = a.resolve(file, ref)
+				if route, ok := strings.CutPrefix(scope, "paths."); ok {
+					path = route
+				}
 				continue
 			}
 			a.children(file, path, item)
@@ -130,18 +153,22 @@ func checkRule54(filePath string, doc *openapi3.T, opts AuditOptions) []Violatio
 			break
 		}
 	}
-	return a.out
 }
 
-func (a *deprecationAudit) content(file, scope string, node any) {
-	obj, _ := node.(map[string]any)
+func (a *deprecationAudit) reference(file string, obj map[string]any, visit func(string, string, map[string]any)) {
+	if ref, ok := obj["$ref"].(string); ok {
+		a.references = append(a.references, func() {
+			source, target, name := a.resolve(file, ref)
+			visit(source, name, target)
+		})
+	}
+}
+
+func (a *deprecationAudit) content(file, scope string, obj map[string]any) {
 	if !a.first(obj) {
 		return
 	}
-	if ref, ok := obj["$ref"].(string); ok {
-		source, target, _ := a.resolve(file, ref)
-		a.content(source, scope, target)
-	}
+	a.reference(file, obj, a.content)
 	a.children(file, scope, obj)
 }
 
@@ -149,21 +176,27 @@ func (a *deprecationAudit) children(file, scope string, obj map[string]any) {
 	if schema, ok := obj["schema"].(map[string]any); ok {
 		a.schema(file, scope, schema)
 	}
-	if body, ok := obj["requestBody"]; ok {
+	if body, ok := obj["requestBody"].(map[string]any); ok {
 		a.content(file, scope+".requestBody", body)
 	}
 	for _, key := range []string{"requestBodies", "responses", "content", "parameters", "headers", "encoding"} {
-		switch children := obj[key].(type) {
+		entries := obj[key]
+		if mixed, ok := entries.(map[any]any); ok {
+			named := make(map[string]any, len(mixed))
+			for name, value := range mixed {
+				named[fmt.Sprint(name)] = value
+			}
+			entries = named
+		}
+		switch children := entries.(type) {
 		case map[string]any:
-			for name, child := range children {
+			for _, name := range sortedMapKeys(children) {
+				child, _ := children[name].(map[string]any)
 				a.content(file, scope+"."+key+"."+name, child)
 			}
-		case map[any]any:
-			for name, child := range children {
-				a.content(file, fmt.Sprintf("%s.%s.%v", scope, key, name), child)
-			}
 		case []any:
-			for i, child := range children {
+			for i, entry := range children {
+				child, _ := entry.(map[string]any)
 				a.content(file, fmt.Sprintf("%s.%s[%d]", scope, key, i), child)
 			}
 		}
@@ -176,8 +209,8 @@ func (a *deprecationAudit) schema(file, scope string, schema map[string]any) {
 	}
 	for _, key := range []string{"properties", "$defs", "definitions"} {
 		defs, _ := schema[key].(map[string]any)
-		for name, def := range defs {
-			child, _ := def.(map[string]any)
+		for _, name := range sortedMapKeys(defs) {
+			child, _ := defs[name].(map[string]any)
 			target := scope + "." + name
 			if key == "properties" {
 				a.report(file, target, child)
@@ -187,14 +220,7 @@ func (a *deprecationAudit) schema(file, scope string, schema map[string]any) {
 			a.schema(file, target, child)
 		}
 	}
-	if ref, ok := schema["$ref"].(string); ok {
-		source, target, fragment := a.resolve(file, ref)
-		name := filepath.Base(source)
-		if fragment != "" {
-			name = unescapeJSONPointer(filepath.Base(fragment))
-		}
-		a.schema(source, name, target)
-	}
+	a.reference(file, schema, a.schema)
 	for _, key := range []string{"items", "additionalProperties"} {
 		if child, ok := schema[key].(map[string]any); ok {
 			a.schema(file, scope+"."+key, child)
