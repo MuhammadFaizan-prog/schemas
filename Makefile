@@ -122,6 +122,7 @@ test-rtk: bundle-openapi
 	# RTK error handling imports types from this generated core package.
 	SCHEMA_PACKAGE=v1beta2/core npm run generate:types
 	node --test tests/generate-rtk.test.js
+	node --test tests/rtk-path-param-encoding.test.js
 	node --test tests/readonly-request-body.test.js
 	node --test tests/environment-connections-response.test.js
 	node --test tests/event-mutation-providers.test.js
