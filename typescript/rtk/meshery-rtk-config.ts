@@ -10,6 +10,9 @@ const config: ConfigFile = {
   // exported client surface.
   hooks: { queries: true, lazyQueries: true, mutations: true },
   tag: true,
+  // Wrap every path parameter in encodeURIComponent so values with '/', '?'
+  // or '#' stay inside their own path segment.
+  encodePathParams: true,
 };
 
 export default config;
